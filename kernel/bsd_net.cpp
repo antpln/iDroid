@@ -656,6 +656,7 @@ Sys open_socket(int domain, int type, int protocol) {
       return Sys::fail(d::EPROTONOSUPPORT_);
     int fd = socket(domain == 2 ? AF_INET : AF_INET6, type, protocol);
     if (fd >= 0) set_inert_ctl(fd, false);
+    if (fd >= 0 && type == SOCK_STREAM) kevent::socket_waiting(fd);
     return host(fd);
   }
   // Local sockets: their addresses are paths under the root (Address).
@@ -665,6 +666,7 @@ Sys open_socket(int domain, int type, int protocol) {
     if (protocol) return Sys::fail(d::EPROTONOSUPPORT_);
     int fd = socket(AF_UNIX, type, 0);
     if (fd >= 0) set_inert_ctl(fd, false);
+    if (fd >= 0 && type != SOCK_DGRAM) kevent::socket_waiting(fd);
     return host(fd);
   }
   if (domain == 17) return open_route_socket(type);  // Darwin PF_ROUTE
@@ -1239,6 +1241,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
       }
+      kevent::socket_ready(fd);
       return true;
     }
     case B_bind: case B_connect: case B_connect_nocancel: {
@@ -1253,6 +1256,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         else if (done) *out = Sys::ok();
         else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : lo_connected(fd, addr, connect_socket(fd, addr));
       }
+      if (n != B_bind) kevent::socket_ready(fd);
       return true;
     }
     case B_getsockname: case B_getpeername: case B_recvfrom: case B_recvfrom_nocancel: {
@@ -1308,7 +1312,10 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       *out = socket_message(fd, a[1], message_flags(a[2]), recv);
       return true;
     }
-    case B_listen: *out = listen_socket(fd, static_cast<int>(a[1])); return true;
+    case B_listen:
+      *out = listen_socket(fd, static_cast<int>(a[1]));
+      kevent::socket_ready(fd);
+      return true;
     case B_accept: case B_accept_nocancel: *out = accept_socket(fd, a[1], a[2]); return true;
     case B_shutdown: *out = host(shutdown(fd, a[1])); return true;
     case B_getsockopt: case B_setsockopt:

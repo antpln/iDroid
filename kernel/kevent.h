@@ -11,6 +11,10 @@
 namespace idroid::kevent {
 
 trap::Sys kqueue_create();
+// A new stream socket: its read and write filters stay quiet until socket_ready (a connect
+// or listen, whatever its result) or socket_connecting, as XNU's do for an unconnected one.
+void socket_waiting(int fd);
+void socket_ready(int fd);
 void socket_connecting(int fd);
 void fd_closed(int fd);
 // The host file behind fd was replaced (dup3) while its knotes stay: registers the new one.
