@@ -1203,6 +1203,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_connectx: {
+      // Argument failures before dst.read leave the socket as it was: still waiting (kevent.h).
       struct Endpoints {
         uint32_t srcif;
         uint64_t src;

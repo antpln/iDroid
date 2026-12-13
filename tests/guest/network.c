@@ -157,13 +157,14 @@ static int refused(void) {
 static int datagram(struct sockaddr* addr);
 static int sockopts_and_close_reuse(void);
 static int listener(void);
+static int through_dup(void);
 static int http(int port);
 
 int main(int argc, char** argv) {
   struct sockaddr_in v4 = {.sin_len = sizeof v4, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
   struct sockaddr_in6 v6 = {.sin6_len = sizeof v6, .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
   int bad = datagram((struct sockaddr*)&v4) | datagram((struct sockaddr*)&v6) | sockopts_and_close_reuse() |
-            listener() | interfaces() | routing_socket() | refused();
+            listener() | through_dup() | interfaces() | routing_socket() | refused();
   if (argc == 2) bad |= http(atoi(argv[1]));
   puts(bad ? "FAILED" : "done");
   return bad;
@@ -245,6 +246,37 @@ static int listener(void) {
   printf("TCP listen: %s\n", bad ? "failed" : "ok");
   close(s);
   close(c);
+  close(ls);
+  close(kq);
+  return bad;
+}
+
+// A stream socket connected or put to listen through a duplicate descriptor wakes the read
+// filter registered on the original one: the unconnected state is the socket's, not the fd's.
+static int through_dup(void) {
+  struct sockaddr_in addr = {.sin_len = sizeof addr, .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t size = sizeof addr;
+  struct timespec none = {0, 50000000}, wait = {3, 0};
+  int kq = kqueue(), ls = socket(AF_INET, SOCK_STREAM, 0), ls2 = ls >= 0 ? dup(ls) : -1;
+  if (kq < 0 || ls2 < 0 || bind(ls, (struct sockaddr*)&addr, size) ||
+      getsockname(ls, (struct sockaddr*)&addr, &size)) { perror("dup listen setup"); return 1; }
+  struct kevent64_s ev = {.ident = (uint64_t)ls, .filter = EVFILT_READ, .flags = EV_ADD};
+  int bad = kevent64(kq, &ev, 1, &ev, 1, 0, &none) != 0;  // unconnected: quiet
+  bad |= listen(ls2, 4) != 0;
+  int c = socket(AF_INET, SOCK_STREAM, 0), c2 = c >= 0 ? dup(c) : -1;
+  struct kevent64_s cev = {.ident = (uint64_t)c, .filter = EVFILT_READ, .flags = EV_ADD};
+  bad |= c2 < 0 || kevent64(kq, &cev, 1, &cev, 1, 0, &none) != 0;
+  bad |= connect(c2, (struct sockaddr*)&addr, sizeof addr) != 0;
+  bad |= kevent64(kq, NULL, 0, &ev, 1, 0, &wait) != 1 || ev.ident != (uint64_t)ls || ev.filter != EVFILT_READ;
+  int s = accept(ls, NULL, NULL);
+  bad |= s < 0 || write(s, "x", 1) != 1;
+  bad |= kevent64(kq, NULL, 0, &ev, 1, 0, &wait) != 1 || ev.ident != (uint64_t)c || ev.filter != EVFILT_READ ||
+         ev.data != 1;
+  printf("TCP through dup: %s\n", bad ? "failed" : "ok");
+  if (s >= 0) close(s);
+  close(c2);
+  close(c);
+  close(ls2);
   close(ls);
   close(kq);
   return bad;

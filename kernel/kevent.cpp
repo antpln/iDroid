@@ -8,6 +8,7 @@
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -1329,14 +1330,28 @@ void socket_waiting(int fd) {
   set_sock_waiting(fd, true);
 }
 
-// Arms the read and write filters a waiting socket held back. Called with g_lock held.
+// Arms the read and write filters a waiting socket held back, on fd and on every waiting
+// descriptor for the same socket (dup, dup2, dup3, F_DUPFD): the state is the socket's, as
+// in XNU, so a connect or listen through any one of them wakes them all. Called with g_lock
+// held.
 void arm_waiting(int fd) {
-  if (!set_sock_waiting(fd, false)) return;
-  for (int i = 0; i < g_knote_end; ++i) {
-    auto& k = g_knotes[i];
-    if (k.used && !k.dying && k.kev.ident == uint64_t(fd) &&
-        (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE))
-      epoll_arm(i);
+  struct stat self;
+  bool known = fstat(fd, &self) == 0;
+  for (int w = 0; w < kSockBits / 64; ++w) {
+    for (uint64_t bits = g_sock_waiting[w]; bits; bits &= bits - 1) {
+      int alias = w * 64 + __builtin_ctzll(bits);
+      struct stat other;
+      if (alias != fd && (!known || fstat(alias, &other) != 0 || other.st_dev != self.st_dev ||
+                          other.st_ino != self.st_ino))
+        continue;
+      set_sock_waiting(alias, false);
+      for (int i = 0; i < g_knote_end; ++i) {
+        auto& k = g_knotes[i];
+        if (k.used && !k.dying && k.kev.ident == uint64_t(alias) &&
+            (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE))
+          epoll_arm(i);
+      }
+    }
   }
 }
 
@@ -1394,6 +1409,9 @@ void reset_after_fork() {
   g_kev_wakes = nullptr;
   g_busy_waiters = 0;
   memset(g_sock_connecting, 0, sizeof g_sock_connecting);
+  // Spawn file actions and CLOEXEC_DEFAULT replace descriptors without fd_closed: a stale bit
+  // would hold back a pipe or connection that reuses the number. Inherited sockets arm as usual.
+  memset(g_sock_waiting, 0, sizeof g_sock_waiting);
   // Only what the parent used is written: the tables are megabytes, and a page that is
   // written becomes this process's own (every guest process is a fork of its parent).
   for (int i = 0; i < g_knote_end; ++i) {
