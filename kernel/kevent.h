@@ -12,11 +12,10 @@ namespace idroid::kevent {
 
 trap::Sys kqueue_create();
 // A new stream socket: its read and write filters stay quiet until socket_ready (a connect,
-// connectx or listen through any descriptor for it, whatever its result) or socket_connecting,
-// as XNU's do for an unconnected one. A connectx refused while copying in its arguments
-// (EFAULT, or ENOTSUP for a source interface or initial data) never reaches the socket and
-// leaves it waiting, as XNU leaves it unconnected. A forked or spawned child starts with none.
+// connectx or listen through any descriptor for it) or socket_connecting. Argument
+// validation failures before connect leave it waiting. A child starts with none.
 void socket_waiting(int fd);
+void socket_duplicated(int from, int to);
 void socket_ready(int fd);
 // fd was closed or replaced behind the guest's back (posix_spawn file actions): another
 // file now, armed as any other.

@@ -742,6 +742,7 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
 Sys connect_socket(int fd, Address& dst) {
   Sys result = host(connect(fd, dst.ptr(), dst.len));
   if (!result.err || result.err == d::EINPROGRESS_) kevent::socket_connecting(fd);
+  else kevent::socket_ready(fd);
   return result;
 }
 
@@ -1245,7 +1246,6 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         if (a[6]) *gp<size_t>(a[6]) = 0;
         if (a[7]) *gp<uint32_t>(a[7]) = 1;
       }
-      kevent::socket_ready(fd);
       return true;
     }
     case B_bind: case B_connect: case B_connect_nocancel: {
@@ -1260,7 +1260,6 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
         else if (done) *out = Sys::ok();
         else *out = n == B_bind ? host(bind(fd, addr.ptr(), addr.len)) : lo_connected(fd, addr, connect_socket(fd, addr));
       }
-      if (n != B_bind) kevent::socket_ready(fd);
       return true;
     }
     case B_getsockname: case B_getpeername: case B_recvfrom: case B_recvfrom_nocancel: {
@@ -1318,7 +1317,7 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
     }
     case B_listen:
       *out = listen_socket(fd, static_cast<int>(a[1]));
-      kevent::socket_ready(fd);
+      if (!out->err) kevent::socket_ready(fd);
       return true;
     case B_accept: case B_accept_nocancel: *out = accept_socket(fd, a[1], a[2]); return true;
     case B_shutdown: *out = host(shutdown(fd, a[1])); return true;
