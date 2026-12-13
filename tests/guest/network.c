@@ -5,6 +5,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <mach/mach.h>
+#include <sys/fileport.h>
 #include <net/if.h>
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -259,8 +261,16 @@ static int through_dup(int edge) {
   socklen_t size = sizeof addr;
   struct timespec none = {0, 50000000}, wait = {3, 0};
   struct kevent64_s ev, cev[2];
-  int kq = kqueue(), ls = socket(AF_INET, SOCK_STREAM, 0), ls2 = ls >= 0 ? dup(ls) : -1;
+  int kq = kqueue(), ls = socket(AF_INET, SOCK_STREAM, 0), ls2 = -1;
   int c = -1, c2 = -1, s = -1, seen = 0, bad = 1;
+  if (edge) {
+    fileport_t port;
+    if (ls < 0 || fileport_makeport(ls, &port)) { perror("TCP through dup: fileport"); goto out; }
+    ls2 = fileport_makefd(port);
+    mach_port_deallocate(mach_task_self(), port);
+  } else if (ls >= 0) {
+    ls2 = dup(ls);
+  }
   if (kq < 0 || ls2 < 0 || fcntl(ls, F_SETFL, O_NONBLOCK) || bind(ls, (struct sockaddr*)&addr, size) ||
       getsockname(ls, (struct sockaddr*)&addr, &size)) { perror("TCP through dup: setup"); goto out; }
   ev = (struct kevent64_s){.ident = (uint64_t)ls, .filter = EVFILT_READ, .flags = EV_ADD | EV_ONESHOT};
