@@ -22,7 +22,8 @@ void socket_ready(int fd);
 // file now, armed as any other.
 void socket_gone(int fd);
 void socket_connecting(int fd);
-void fd_closed(int fd);
+// Before close or replacement: leave fd intact if moving an internal watch fails.
+int fd_closed(int fd);
 // The host file behind fd was replaced (dup3) while its knotes stay: registers the new one.
 void fd_replaced(int fd);
 trap::Sys workloop_ctl(const uint64_t* a);  // kqueue_workloop_ctl
