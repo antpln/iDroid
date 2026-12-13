@@ -1360,6 +1360,11 @@ void socket_ready(int fd) {
   arm_waiting(fd);
 }
 
+void socket_gone(int fd) {
+  KevHold h;
+  set_sock_waiting(fd, false);
+}
+
 void socket_connecting(int fd) {
   KevHold h;
   set_sock_connecting(fd, true);

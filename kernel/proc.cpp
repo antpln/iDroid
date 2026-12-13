@@ -847,6 +847,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       memcpy(&fd, act + 4, 4);
       if (type == 2) { int nfd; memcpy(&nfd, act + 8, 4); if (nfd >= 0 && nfd < 1024) keep[nfd] = true; }
       else if (fd >= 0 && fd < 1024 && type != 1) keep[fd] = true;
+      // POSIX_SPAWN_SETEXEC keeps this process's kevent state (no reset_after_fork): the
+      // descriptor an action closes or replaces is no longer the socket it held back.
+      if (setexec && type == 2) { int nfd; memcpy(&nfd, act + 8, 4); kevent::socket_gone(nfd); }
+      else if (setexec && (type == 0 || type == 1)) kevent::socket_gone(fd);
       switch (type) {
         case 0: {  // OPEN
           int oflag;
@@ -873,7 +877,10 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   }
   if (flags & 0x4000) {  // CLOEXEC_DEFAULT: descriptors no action named are closed
     for (int fd = 0; fd < 1024; ++fd)
-      if (!keep[fd] && fd != kLogFd) close(fd);
+      if (!keep[fd] && fd != kLogFd) {
+        if (setexec) kevent::socket_gone(fd);
+        close(fd);
+      }
   }
   if (flags & 0x400) (void)proc::setsid();  // POSIX_SPAWN_SETSID
   else if (want_setpgroup && !setexec) (void)proc::setpgid(0, spawn_pgroup);  // also set by the parent

@@ -18,6 +18,9 @@ trap::Sys kqueue_create();
 // leaves it waiting, as XNU leaves it unconnected. A forked or spawned child starts with none.
 void socket_waiting(int fd);
 void socket_ready(int fd);
+// fd was closed or replaced behind the guest's back (posix_spawn file actions): another
+// file now, armed as any other.
+void socket_gone(int fd);
 void socket_connecting(int fd);
 void fd_closed(int fd);
 // The host file behind fd was replaced (dup3) while its knotes stay: registers the new one.
